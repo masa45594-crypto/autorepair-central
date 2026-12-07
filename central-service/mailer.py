@@ -13,7 +13,19 @@ def config_from_env():
             'user':os.environ.get('SMTP_USER',''),'password':os.environ.get('SMTP_PASSWORD',''),
             'from_addr':os.environ.get('SMTP_FROM','')}
 
-def hub_token_email_body(account,hub,hub_token,manage_url=None):
+def hub_token_email_body(account,hub,hub_token,manage_url=None,locale='ja'):
+    if locale=='en':
+        body=('Thank you for signing up for AutoRepair AI Hosting.\n\n'
+              'Account ID: '+account+'\n'
+              'Hub ID: '+hub+'\n'
+              'Hub token (enter this in WordPress Admin under Usage & Billing):\n'
+              +hub_token+'\n\n'
+              'Keep this token private. Do not share it with anyone.\n')
+        if manage_url:
+            body+=('\nManage your subscription, payment method, or cancellation here:\n'
+                   +manage_url+'\n'
+                   'Anyone with this link can manage the subscription. Do not share it.\n')
+        return body
     body=('お申し込みありがとうございます。\n\n'
           'アカウントID: '+account+'\n'
           '拠点ID: '+hub+'\n'
