@@ -13,27 +13,28 @@ class Invalid(Exception): pass
 class Conflict(Exception): pass
 class Unauthorized(Exception): pass
 
-SIGNUP_PAGE_HTML="""<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>AutoRepair AI Hosting お申し込み__TITLE_SUFFIX__</title></head>
+SIGNUP_PAGE_HTML="""<!doctype html><html lang="__LANG__"><head><meta charset="utf-8"><title>__TITLE__</title></head>
 <body style="font-family:sans-serif;max-width:480px;margin:80px auto;text-align:center">
 <h1>AutoRepair AI Hosting</h1>
 <p>__NOTICE__</p>
 <p style="font-size:15px;font-weight:700;color:#0a7d32;margin:14px 0 4px">__TRIAL__</p>
 <p style="font-size:14px;color:#444">__PRICE__</p>
-<p><input id="email" type="email" placeholder="メールアドレス（必須）" style="width:100%;padding:8px;box-sizing:border-box;margin-bottom:12px"></p>
-<p><button id="go" style="padding:10px 24px;font-size:16px">お申し込みへ進む</button>
-<button id="free" style="padding:10px 24px;font-size:16px;background:#0a7d32;color:#fff;border:none">無料で始める（10サイトまで・カード不要）</button></p>
+<p><input id="email" type="email" placeholder="__EMAIL_PLACEHOLDER__" style="width:100%;padding:8px;box-sizing:border-box;margin-bottom:12px"></p>
+<p><button id="go" style="padding:10px 24px;font-size:16px">__BUTTON__</button>
+<button id="free" style="padding:10px 24px;font-size:16px;background:#0a7d32;color:#fff;border:none">__FREE_BUTTON__</button></p>
 <p id="err" style="color:#c00"></p>
 <script>
 document.getElementById('go').addEventListener('click',async function(){
   var btn=this;btn.disabled=true;document.getElementById('err').textContent='';
   try{
     var email=document.getElementById('email').value;
-    var res=await fetch('/v1/signup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(email?{email:email}:{})});
+    var payload={locale:'__LOCALE__'}; if(email)payload.email=email;
+    var res=await fetch('/v1/signup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
     var data=await res.json();
     if(!res.ok||!data.url)throw new Error('failed');
     location.href=data.url;
   }catch(e){
-    document.getElementById('err').textContent='お申し込みを開始できませんでした。しばらくしてから再度お試しください。';
+    document.getElementById('err').textContent='__ERROR__';
     btn.disabled=false;
   }
 });
@@ -41,18 +42,18 @@ document.getElementById('free').addEventListener('click',async function(){
   var btn=this;var err=document.getElementById('err');btn.disabled=true;err.textContent='';err.style.color='#c00';
   var olddl=document.getElementById('dl-link');if(olddl)olddl.remove();
   var email=document.getElementById('email').value.trim();
-  if(!email){err.textContent='メールアドレスを入力してください';btn.disabled=false;return;}
-  if(!/^[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s]{2,24}$/.test(email)){err.textContent='メールアドレスの形式が正しくありません';btn.disabled=false;return;}
+  if(!email){err.textContent='__EMAIL_REQUIRED__';btn.disabled=false;return;}
+  if(!/^[^@\\s]{1,64}@[^@\\s]{1,190}\\.[^@\\s]{2,24}$/.test(email)){err.textContent='__EMAIL_INVALID__';btn.disabled=false;return;}
   try{
-    var res=await fetch('/v1/signup/free',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:email})});
+    var res=await fetch('/v1/signup/free',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:email,locale:'__LOCALE__'})});
     var data=await res.json();
     if(!res.ok||!data.hub_token)throw new Error('failed');
     err.style.color='#0a7d32';
-    err.textContent=data.email_delivered?'拠点トークンを発行しました（案内メールも送信しました）。次に プラグイン（ZIP）をダウンロードして WordPress にインストールし、「利用数と料金」画面に中央サーバーURLとトークンを入力してください。':'拠点トークンを発行しました。案内メールの送信に失敗したため、下のリンクからプラグイン（ZIP）をダウンロードして WordPress にインストールし、「利用数と料金」画面に中央サーバーURLとトークンを入力してください。';
-    var dl=document.createElement('a');dl.id='dl-link';dl.href='https://raw.githubusercontent.com/masa45594-crypto/autorepair-central/main/autorepair-ai-hosting-beta-0.20.54-install.zip';dl.textContent='プラグイン（ZIP）をダウンロード';dl.style.display='inline-block';dl.style.marginTop='8px';err.after(dl);
+    err.textContent=data.email_delivered?'__FREE_SUCCESS_EMAIL__':'__FREE_SUCCESS_NO_EMAIL__';
+    var dl=document.createElement('a');dl.id='dl-link';dl.href='https://raw.githubusercontent.com/masa45594-crypto/autorepair-central/main/autorepair-ai-hosting-beta-0.20.54-install.zip';dl.textContent='__DOWNLOAD__';dl.style.display='inline-block';dl.style.marginTop='8px';err.after(dl);
   }catch(e){
     err.style.color='#c00';
-    err.textContent='発行できませんでした。しばらくしてから再度お試しください。';
+    err.textContent='__FREE_ERROR__';
     btn.disabled=false;
   }
 });
@@ -637,7 +638,9 @@ def handle_stripe_event(store,event):
             delivered=False
             if email:
                 try:
-                    mailer.send(email,'ご利用開始のご案内',mailer.hub_token_email_body(account,hub,token,manage_url))
+                    locale=meta.get('locale') if meta.get('locale') in ('ja','en') else 'ja'
+                    subject='Your AutoRepair AI Hosting access is ready' if locale=='en' else 'ご利用開始のご案内'
+                    mailer.send(email,subject,mailer.hub_token_email_body(account,hub,token,manage_url,locale=locale))
                     delivered=True
                 except Exception:delivered=False
             store.record_webhook(account,etype)
@@ -722,7 +725,7 @@ def stripe_signup_available():
     if key.startswith('sk_test_'):return True
     return False
 
-def _signup_price_text():
+def _signup_price_text(locale='ja'):
     """Price line for the live signup screen, derived from the same env values the
     billing maths uses. Falls back to a neutral sentence rather than showing a wrong
     number if those values are unreadable."""
@@ -730,12 +733,15 @@ def _signup_price_text():
         base=int(os.environ.get('PRICE_BASE_USD_CENTS','2900'))
         unit=int(os.environ.get('PRICE_UNIT_USD_CENTS','300'))
         inc=included_sites()
-        return ('月額 $%d.%02d（%dサイトまで）／%dサイト目以降は1サイトにつき月額 $%d.%02d'
-                % (base//100,base%100,inc,inc+1,unit//100,unit%100))
+        if locale=='en':
+            return ('Starting at $%d.%02d/month from the %dth site, plus $%d.%02d/month for each site beyond the first %d.'
+                    % (base//100,base%100,inc+1,unit//100,unit%100,inc))
+        return ('%dサイト目から月額 $%d.%02d、%dサイトを超える1サイトごとに月額 $%d.%02d'
+                % (inc+1,base//100,base%100,inc,unit//100,unit%100))
     except Exception:
-        return '料金は Stripe の請求内容に従います。'
+        return 'Pricing is shown at Stripe Checkout.' if locale=='en' else '料金は Stripe の請求内容に従います。'
 
-def signup_page_html():
+def signup_page_html(locale='ja'):
     """Render the signup screen for the mode the button will actually use.
 
     The page used to hard-code 'テストモード ... 実際の課金は発生しません' even while
@@ -744,19 +750,30 @@ def signup_page_html():
     STRIPE_LIVE_ENABLED, so the page can never describe a different mode than the one
     the click starts.
     """
+    english=locale=='en'
     if stripe_secret_key().startswith('sk_live_') and stripe_live_enabled():
-        suffix=''
-        notice='これは本番のお申し込み画面です。ボタンを押して決済を完了すると、実際に課金されます。'
-        trial='管理サイト10サイトまで、全機能が無料で使えます（期間制限なし）。11サイト目からは有料です（月額$29.00で10サイトまで、11サイト目以降は1サイトにつき月額$3.00）。Proへのアップグレードは、画面で料金を確認・同意した後にお申し込みいただけます。ご契約の請求はお申し込みと同時に始まります。'
-        price=_signup_price_text()
+        title='AutoRepair AI Hosting Signup' if english else 'AutoRepair AI Hosting お申し込み'
+        notice=('This is the live signup page. Completing payment starts a paid subscription.' if english else 'これは本番のお申し込み画面です。ボタンを押して決済を完了すると、実際に課金されます。')
+        trial=('Manage up to 10 WordPress sites free of charge. At 11 sites, the monthly charge is $32.00 ($29.00 base fee + $3.00 for the 11th site). Each additional site is $3.00/month. Your subscription begins when signup is completed.' if english else '管理サイト10サイトまで、全機能が無料で使えます（期間制限なし）。11サイト目では月額$32.00（基本料金$29.00＋11サイト目の$3.00）となり、以後1サイト増えるごとに月額$3.00が加算されます。ご契約の請求はお申し込みと同時に始まります。')
+        price=_signup_price_text(locale)
     else:
-        suffix='(テスト)'
-        notice='これはテストモードのお申し込み画面です。実際の課金は発生しません。'
-        trial='管理サイト10サイトまで、全機能が無料で使えます（期間制限なし）。11サイト目からは有料です（月額$29.00で10サイトまで、11サイト目以降は1サイトにつき月額$3.00）。Proへのアップグレードは、画面で料金を確認・同意した後にお申し込みいただけます。ご契約の請求はお申し込みと同時に始まります。'
-        price='テスト用の鍵を使用します。実際の請求は作成されません。'
-    return (SIGNUP_PAGE_HTML.replace('__TITLE_SUFFIX__',suffix)
-            .replace('__NOTICE__',notice).replace('__TRIAL__',trial)
-            .replace('__PRICE__',price))
+        title='AutoRepair AI Hosting Signup (Test)' if english else 'AutoRepair AI Hosting お申し込み（テスト）'
+        notice='This is a test signup page. No real charge will be made.' if english else 'これはテストモードのお申し込み画面です。実際の課金は発生しません。'
+        trial=('Manage up to 10 WordPress sites free of charge. At 11 sites, the monthly charge is $32.00 ($29.00 base fee + $3.00 for the 11th site). Each additional site is $3.00/month.' if english else '管理サイト10サイトまで、全機能が無料で使えます（期間制限なし）。11サイト目では月額$32.00（基本料金$29.00＋11サイト目の$3.00）となり、以後1サイト増えるごとに月額$3.00が加算されます。')
+        price='Test keys are in use. No real charge will be created.' if english else 'テスト用の鍵を使用します。実際の請求は作成されません。'
+    return (SIGNUP_PAGE_HTML.replace('__LANG__',locale).replace('__TITLE__',title)
+            .replace('__NOTICE__',notice).replace('__TRIAL__',trial).replace('__PRICE__',price)
+            .replace('__EMAIL_PLACEHOLDER__','Email address (required)' if english else 'メールアドレス（必須）')
+            .replace('__BUTTON__','Continue to secure checkout' if english else 'お申し込みへ進む')
+            .replace('__FREE_BUTTON__','Start free (up to 10 sites · no card required)' if english else '無料で始める（10サイトまで・カード不要）')
+            .replace('__ERROR__','We could not start checkout. Please try again in a moment.' if english else 'お申し込みを開始できませんでした。しばらくしてから再度お試しください。')
+            .replace('__EMAIL_REQUIRED__','Enter your email address.' if english else 'メールアドレスを入力してください')
+            .replace('__EMAIL_INVALID__','Enter a valid email address.' if english else 'メールアドレスの形式が正しくありません')
+            .replace('__FREE_SUCCESS_EMAIL__','Your hub token has been issued and sent by email. Next, download and install the WordPress plugin, then enter the central server URL and token under Usage & Billing.' if english else '拠点トークンを発行しました（案内メールも送信しました）。次に プラグイン（ZIP）をダウンロードして WordPress にインストールし、「利用数と料金」画面に中央サーバーURLとトークンを入力してください。')
+            .replace('__FREE_SUCCESS_NO_EMAIL__','Your hub token has been issued, but the email could not be sent. Download and install the WordPress plugin below, then enter the central server URL and token under Usage & Billing.' if english else '拠点トークンを発行しました。案内メールの送信に失敗したため、下のリンクからプラグイン（ZIP）をダウンロードして WordPress にインストールし、「利用数と料金」画面に中央サーバーURLとトークンを入力してください。')
+            .replace('__DOWNLOAD__','Download the WordPress plugin (ZIP)' if english else 'プラグイン（ZIP）をダウンロード')
+            .replace('__FREE_ERROR__','We could not create your free account. Please try again in a moment.' if english else '発行できませんでした。しばらくしてから再度お試しください。')
+            .replace('__LOCALE__',locale))
 
 
 def stripe_mode(key):
@@ -1004,7 +1021,7 @@ def handler(store):
             try:
                 auth=self.headers.get('Authorization','');token=auth[7:] if auth.startswith('Bearer ') else ''
                 if self.command=='GET' and self.path=='/v1/usage': r=with_billing_contract(store.status(token))
-                elif self.command=='GET' and self.path=='/signup':
+                elif self.command=='GET' and urlparse(self.path).path=='/signup':
                     # A minimal purchase screen: it only calls the existing POST
                     # /v1/signup and redirects to the Checkout URL that returns. Same
                     # configuration gate as /v1/signup, so an unfinished deployment doesn't
@@ -1016,7 +1033,9 @@ def handler(store):
                     # all when the key mode and the live switch disagree.
                     if not all((os.environ.get('STRIPE_PRICE_ID'),os.environ.get('SIGNUP_SUCCESS_URL'),os.environ.get('SIGNUP_CANCEL_URL'),stripe_secret_key())):return self.reply(404,{'error':'not_found'})
                     if not stripe_signup_available():return self.reply(404,{'error':'not_found'})
-                    body=signup_page_html().encode('utf-8')
+                    locale=(parse_qs(urlparse(self.path).query).get('lang') or ['ja'])[0]
+                    if locale not in ('ja','en'):locale='ja'
+                    body=signup_page_html(locale).encode('utf-8')
                     self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8');self.send_header('Cache-Control','no-store');self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body);return
                 elif self.command=='GET' and self.path.startswith('/v1/manage/portal'):
                     # A GET (not POST) so this works as a plain link clicked from email.
@@ -1235,11 +1254,13 @@ def handler(store):
                     if not isinstance(body,dict):raise Invalid('expected an object')
                     email=body.get('email')
                     if email is not None and (not isinstance(email,str) or not re.fullmatch(r'[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s]{2,24}',email)):raise Invalid('invalid email')
+                    locale=body.get('locale','ja')
+                    if locale not in ('ja','en'):raise Invalid('invalid locale')
                     # account/hub are never taken from the request: random IDs prevent
                     # guessing or colliding with an existing customer.
                     account='acct-'+secrets.token_hex(8);hub='hub-'+secrets.token_hex(8)
                     base=int(os.environ.get('SIGNUP_BASE',str(price_base_usd_cents())));unit=int(os.environ.get('SIGNUP_UNIT',str(price_unit_usd_cents())))
-                    session=create_checkout_session(account,hub,price_id,success_url,cancel_url,key,customer_email=email,base=base,unit=unit,allow_live=stripe_live_enabled())
+                    session=create_checkout_session(account,hub,price_id,success_url,cancel_url,key,customer_email=email,base=base,unit=unit,locale=locale,allow_live=stripe_live_enabled())
                     r={'url':session['url']}
                 elif self.command=='POST' and self.path=='/v1/signup/free':
                     # Free-tier signup: provisions a hub without going through Stripe
@@ -1257,12 +1278,15 @@ def handler(store):
                     # Email is required on the free path: the token is delivered by mail,
                     # so a request without a valid address must not provision a hub.
                     if not isinstance(email,str) or not re.fullmatch(r'[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s]{2,24}',email):raise Invalid('email required')
+                    locale=body.get('locale','ja')
+                    if locale not in ('ja','en'):raise Invalid('invalid locale')
                     account='acct-'+secrets.token_hex(8);hub='hub-'+secrets.token_hex(8)
                     token=store.provision(account,hub,price_base_usd_cents(),price_unit_usd_cents())
                     delivered=False
                     if email:
                         try:
-                            mailer.send(email,'ご利用開始のご案内',mailer.hub_token_email_body(account,hub,token,None));delivered=True
+                            subject='Your AutoRepair AI Hosting access is ready' if locale=='en' else 'ご利用開始のご案内'
+                            mailer.send(email,subject,mailer.hub_token_email_body(account,hub,token,None,locale=locale));delivered=True
                         except Exception as exc:
                             # The hub exists either way; a mail failure must not 500 a
                             # successful provisioning. The token stays on screen.
