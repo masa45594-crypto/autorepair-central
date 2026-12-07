@@ -351,6 +351,8 @@ class Tests(unittest.TestCase):
     with urllib.request.urlopen(url+'/signup') as res:
      self.assertEqual(res.status,200);self.assertIn('text/html',res.headers['Content-Type'])
      body=res.read().decode();self.assertIn('/v1/signup',body);self.assertIn('AutoRepair AI Hosting',body)
+    with urllib.request.urlopen(url+'/signup?lang=en') as res:
+     body=res.read().decode();self.assertIn('lang="en"',body);self.assertIn('Continue to secure checkout',body);self.assertIn('At 11 sites, the monthly charge is $32.00',body)
    finally:
     for k in env:del os.environ[k]
   finally:server.shutdown();server.server_close();thread.join()
@@ -425,8 +427,12 @@ class Tests(unittest.TestCase):
   self.assertEqual(data['subscription_data[metadata][hub]'],'hub1')
   self.assertEqual(data['metadata[account]'],'newco')
   self.assertEqual(data['metadata[base]'],'5000')
+  self.assertEqual(data['metadata[locale]'],'ja')
   self.assertNotIn('customer_email',data)
   self.assertEqual(plan_checkout('newco','hub1','price_abc','https://x/ok','https://x/cancel',customer_email='a@b.com')['customer_email'],'a@b.com')
+  english=plan_checkout('newco','hub1','price_abc','https://x/ok','https://x/cancel',locale='en')
+  self.assertEqual((english['metadata[locale]'],english['subscription_data[metadata][locale]'],english['locale']),('en','en','en'))
+  with self.assertRaises(ValueError):plan_checkout('newco','hub1','price_abc','https://x/ok','https://x/cancel',locale='fr')
  def test_checkout_session_create(self):
   with self.assertRaises(ValueError):create_checkout_session('newco','hub1','price_abc','https://x/ok','https://x/cancel','sk_live_fake')
   def transport(path,data,key,identity):
