@@ -64,7 +64,7 @@ def key_livemode(key,allow_live=False):
     if allow_live and key.startswith('sk_live_'):return True
     raise ValueError('a Stripe test key is required, or explicitly enable live billing')
 
-def plan_checkout(account,hub,price_id,success_url,cancel_url,customer_email=None,base=10000,unit=100,overage_price_id=None):
+def plan_checkout(account,hub,price_id,success_url,cancel_url,customer_email=None,base=10000,unit=100,overage_price_id=None,locale='ja'):
     """Build a subscription Checkout Session.
 
     ``price_id`` is the fixed base subscription.  When ``overage_price_id`` is supplied,
@@ -77,29 +77,34 @@ def plan_checkout(account,hub,price_id,success_url,cancel_url,customer_email=Non
     for url in (success_url,cancel_url):
         if not re.fullmatch(r'https://\S+',url):raise ValueError('success_url/cancel_url must be https')
     if type(base) is not int or type(unit) is not int or min(base,unit)<0:raise ValueError('invalid pricing')
+    if locale not in ('ja','en'):raise ValueError('invalid locale')
     data={'mode':'subscription','line_items[0][price]':price_id,'line_items[0][quantity]':'1',
           'success_url':success_url,'cancel_url':cancel_url,
           'subscription_data[metadata][account]':account,'subscription_data[metadata][hub]':hub,
           'subscription_data[metadata][base]':str(base),'subscription_data[metadata][unit]':str(unit),
           'metadata[account]':account,'metadata[hub]':hub,
-          'metadata[base]':str(base),'metadata[unit]':str(unit)}
+          'metadata[base]':str(base),'metadata[unit]':str(unit),
+          'metadata[locale]':locale,'subscription_data[metadata][locale]':locale}
+    # Stripe Checkout accepts an explicit English locale for the English entry point;
+    # Japanese keeps Stripe's automatic locale selection for existing customers.
+    if locale=='en':data['locale']='en'
     if customer_email is not None:data['customer_email']=customer_email
     if overage_price_id is not None:data['line_items[1][price]']=overage_price_id
     return data
 
-def create_checkout_session(account,hub,price_id,success_url,cancel_url,key,customer_email=None,base=10000,unit=100,overage_price_id=None,transport=post,allow_live=False):
+def create_checkout_session(account,hub,price_id,success_url,cancel_url,key,customer_email=None,base=10000,unit=100,overage_price_id=None,locale='ja',transport=post,allow_live=False):
     """Create the Checkout Session a new customer would actually visit.
     Does not deliver the resulting URL anywhere; the caller (not implemented yet) is
     responsible for presenting it to the customer."""
     expected_livemode=key_livemode(key,allow_live)
-    data=plan_checkout(account,hub,price_id,success_url,cancel_url,customer_email,base,unit,overage_price_id)
+    data=plan_checkout(account,hub,price_id,success_url,cancel_url,customer_email,base,unit,overage_price_id,locale)
     # Stable per (account, hub, price, success/cancel URL): a retried click with the same
     # destination reuses the still-valid session instead of spawning a new one. success_url
     # and cancel_url are part of the key (not just account/hub/price) because Stripe rejects
     # any reuse of an idempotency key with different request parameters (idempotency_error);
     # a caller that legitimately needs a different redirect destination must not collide with
     # an earlier attempt's cached session.
-    identity=hashlib.sha256((account+'|'+hub+'|'+price_id+'|'+(overage_price_id or '')+'|'+success_url+'|'+cancel_url).encode()).hexdigest()
+    identity=hashlib.sha256((account+'|'+hub+'|'+price_id+'|'+(overage_price_id or '')+'|'+success_url+'|'+cancel_url+'|'+locale).encode()).hexdigest()
     r=transport('checkout/sessions',data,key,identity)
     if r.get('livemode') is not expected_livemode or not re.fullmatch('cs_[A-Za-z0-9_]+',r.get('id','')) or not r.get('url'):raise ValueError('unexpected checkout session response')
     return {'id':r['id'],'url':r['url']}
