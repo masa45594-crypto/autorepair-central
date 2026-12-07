@@ -733,11 +733,16 @@ def _signup_price_text(locale='ja'):
         base=int(os.environ.get('PRICE_BASE_USD_CENTS','2900'))
         unit=int(os.environ.get('PRICE_UNIT_USD_CENTS','300'))
         inc=included_sites()
+        first_total=base+unit
         if locale=='en':
-            return ('Starting at $%d.%02d/month from the %dth site, plus $%d.%02d/month for each site beyond the first %d.'
-                    % (base//100,base%100,inc+1,unit//100,unit%100,inc))
-        return ('%dサイト目から月額 $%d.%02d、%dサイトを超える1サイトごとに月額 $%d.%02d'
-                % (inc+1,base//100,base%100,inc,unit//100,unit%100))
+            return ('At %d sites: $%d.%02d/month ($%d.%02d base fee + $%d.%02d for the %dth site). Each additional site is +$%d.%02d/month.'
+                    % (inc+1,first_total//100,first_total%100,
+                       base//100,base%100,unit//100,unit%100,
+                       inc+1,unit//100,unit%100))
+        return ('%dサイト目は月額 $%d.%02d（基本料金 $%d.%02d ＋ %dサイト目の $%d.%02d）。以後1サイト増えるごとに月額 $%d.%02d。'
+                % (inc+1,first_total//100,first_total%100,
+                   base//100,base%100,inc+1,unit//100,unit%100,
+                   unit//100,unit%100))
     except Exception:
         return 'Pricing is shown at Stripe Checkout.' if locale=='en' else '料金は Stripe の請求内容に従います。'
 
