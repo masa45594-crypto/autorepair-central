@@ -339,6 +339,21 @@ class Tests(unittest.TestCase):
    service_module.record_meter_event=original
    del os.environ['STRIPE_TEST_SECRET_KEY'];del os.environ['STRIPE_OVERAGE_PRICE_ID'];del os.environ['STRIPE_METER_EVENT_NAME'];del os.environ['STRIPE_INCLUDED_SITES']
    server.shutdown();server.server_close();thread.join()
+ def test_registration_check_allows_included_site_without_stripe_customer(self):
+  """The first ten registrations are free and cannot require Stripe state."""
+  server=HTTPServer(('127.0.0.1',0),handler(self.s));thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+  try:
+   url='http://127.0.0.1:'+str(server.server_port)
+   req=urllib.request.Request(
+    url+'/v1/registration-check',
+    data=json.dumps({'site':self.ids[0]}).encode(),
+    headers={'Authorization':'Bearer '+self.a,'Content-Type':'application/json'},
+   )
+   with urllib.request.urlopen(req) as res:r=json.load(res)
+   self.assertEqual((r['allowed'],r['current'],r['included_sites']), (True,1,10))
+   self.assertEqual(r['billing_sync']['reason'],'not_configured')
+  finally:
+   server.shutdown();server.server_close();thread.join()
  def test_signup_page(self):
   server=HTTPServer(('127.0.0.1',0),handler(self.s));thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
   try:

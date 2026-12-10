@@ -1130,10 +1130,14 @@ def handler(store):
                         already=c.execute('SELECT 1 FROM sites WHERE hub=? AND site=?',(h['id'],site)).fetchone() is not None
                         current=store.count(c,h['account'])+(0 if already else 1)
                         usage=store.result(c,h,utc())
-                    # The eleventh and later site must be billable before it is admitted:
-                    # unlike the snapshot path this raises, so a failed Meter report refuses
-                    # the registration instead of letting an extra site run uncharged.
-                    billing=sync_stripe_meter(store,h['account'],usage['month'],current,usage['sequence'],raise_on_error=True)
+                    # Sites within the included allowance must be admitted without Stripe
+                    # state. Requiring a customer or a Meter event here would block the
+                    # very first free site before a paid subscription exists. Only the
+                    # eleventh and later site is conditional on successful billing.
+                    billing=sync_stripe_meter(
+                        store,h['account'],usage['month'],current,usage['sequence'],
+                        raise_on_error=current > included_sites(),
+                    )
                     r={'allowed':True,'current':current,'included_sites':included_sites(),'billing_sync':billing}
                 elif self.command=='POST' and self.path=='/v1/stripe/test-checkout':
                     # Compatibility shim for an already-connected hub upgrading itself to a
