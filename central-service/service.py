@@ -720,6 +720,12 @@ def stripe_signup_available():
     A live key with STRIPE_LIVE_ENABLED off raises inside create_checkout_session(),
     so the page is withheld instead of being shown and then failing on the button.
     """
+    # A Checkout subscription must contain both the fixed $29 plan and the
+    # metered $3-per-extra-site price. Showing the paid button with either
+    # value absent would create a base-only subscription that can never bill
+    # the 11th and later sites correctly.
+    if not (os.environ.get('STRIPE_PRICE_ID') and os.environ.get('STRIPE_OVERAGE_PRICE_ID')):
+        return False
     key=stripe_secret_key()
     if key.startswith('sk_live_'):return stripe_live_enabled()
     if key.startswith('sk_test_'):return True
@@ -1141,7 +1147,8 @@ def handler(store):
                     # checkout.session.completed just no-ops for it (hub already exists).
                     with store.db() as c:h=store.auth(c,token)
                     key=stripe_secret_key();price_id=os.environ.get('STRIPE_PRICE_ID','')
-                    if not (key and price_id):raise RuntimeError('Stripe test checkout is not configured')
+                    overage_price_id=os.environ.get('STRIPE_OVERAGE_PRICE_ID','')
+                    if not (key and price_id and overage_price_id):raise RuntimeError('Stripe test checkout is not configured')
                     size=int(self.headers.get('Content-Length','0'))
                     if not 0<size<=4000:raise Invalid('payload size')
                     body=json.loads(self.rfile.read(size))
@@ -1152,7 +1159,7 @@ def handler(store):
                         live=stripe_get('subscriptions/'+state['subscription_id'],key)
                         if live.get('status') in ('active','trialing','past_due','unpaid'):raise Conflict()
                     mode=stripe_mode(key)
-                    session=create_checkout_session(h['account'],h['id'],price_id,success_url,cancel_url,key,overage_price_id=os.environ.get('STRIPE_OVERAGE_PRICE_ID') or None,allow_live=stripe_live_enabled())
+                    session=create_checkout_session(h['account'],h['id'],price_id,success_url,cancel_url,key,overage_price_id=overage_price_id,allow_live=stripe_live_enabled())
                     r={'mode':mode,'checkout_url':session['url']}
                 elif self.command=='GET' and self.path=='/v1/stripe/test-status':
                     # Same shim family as test-checkout above: status for the hub's own
@@ -1249,9 +1256,9 @@ def handler(store):
                     # Public, unauthenticated by design (this is how a new customer starts).
                     # 404s instead of 401 when unconfigured, so an unfinished deployment
                     # doesn't advertise a half-built signup flow.
-                    price_id=os.environ.get('STRIPE_PRICE_ID','');success_url=os.environ.get('SIGNUP_SUCCESS_URL','')
+                    price_id=os.environ.get('STRIPE_PRICE_ID','');overage_price_id=os.environ.get('STRIPE_OVERAGE_PRICE_ID','');success_url=os.environ.get('SIGNUP_SUCCESS_URL','')
                     cancel_url=os.environ.get('SIGNUP_CANCEL_URL','');key=stripe_secret_key()
-                    if not (price_id and success_url and cancel_url and key):return self.reply(404,{'error':'not_found'})
+                    if not (price_id and overage_price_id and success_url and cancel_url and key):return self.reply(404,{'error':'not_found'})
                     if rate_limited(client_key(self.headers,self.client_address[0])):store.audit('http','rate_limited',redact_path(self.path));return self.reply(429,{'error':'rate_limited'})
                     size=int(self.headers.get('Content-Length','0'))
                     if not 0<=size<=4000:raise Invalid('payload size')
@@ -1265,7 +1272,7 @@ def handler(store):
                     # guessing or colliding with an existing customer.
                     account='acct-'+secrets.token_hex(8);hub='hub-'+secrets.token_hex(8)
                     base=int(os.environ.get('SIGNUP_BASE',str(price_base_usd_cents())));unit=int(os.environ.get('SIGNUP_UNIT',str(price_unit_usd_cents())))
-                    session=create_checkout_session(account,hub,price_id,success_url,cancel_url,key,customer_email=email,base=base,unit=unit,locale=locale,allow_live=stripe_live_enabled())
+                    session=create_checkout_session(account,hub,price_id,success_url,cancel_url,key,customer_email=email,base=base,unit=unit,overage_price_id=overage_price_id,locale=locale,allow_live=stripe_live_enabled())
                     r={'url':session['url']}
                 elif self.command=='POST' and self.path=='/v1/signup/free':
                     # Free-tier signup: provisions a hub without going through Stripe
