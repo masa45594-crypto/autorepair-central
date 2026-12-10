@@ -345,7 +345,7 @@ class Tests(unittest.TestCase):
    url='http://127.0.0.1:'+str(server.server_port)
    with self.assertRaises(urllib.error.HTTPError) as err:urllib.request.urlopen(url+'/signup')
    self.assertEqual(err.exception.code,404)
-   env={'STRIPE_PRICE_ID':'price_abc','SIGNUP_SUCCESS_URL':'https://x/ok','SIGNUP_CANCEL_URL':'https://x/cancel','STRIPE_TEST_SECRET_KEY':'sk_test_fake'}
+   env={'STRIPE_PRICE_ID':'price_abc','STRIPE_OVERAGE_PRICE_ID':'price_overage_abc','SIGNUP_SUCCESS_URL':'https://x/ok','SIGNUP_CANCEL_URL':'https://x/cancel','STRIPE_TEST_SECRET_KEY':'sk_test_fake'}
    for k,v in env.items():os.environ[k]=v
    try:
     with urllib.request.urlopen(url+'/signup') as res:
@@ -485,8 +485,11 @@ class Tests(unittest.TestCase):
  def test_signup_endpoint(self):
   import service as service_module
   original=service_module.create_checkout_session
-  service_module.create_checkout_session=lambda *a,**k:{'id':'cs_test_fake','url':'https://checkout.stripe.com/pay/cs_test_fake'}
-  env={'STRIPE_PRICE_ID':'price_abc','SIGNUP_SUCCESS_URL':'https://x/ok','SIGNUP_CANCEL_URL':'https://x/cancel','STRIPE_TEST_SECRET_KEY':'sk_test_fake'}
+  calls=[]
+  def fake_checkout(*a,**k):
+   calls.append((a,k));return {'id':'cs_test_fake','url':'https://checkout.stripe.com/pay/cs_test_fake'}
+  service_module.create_checkout_session=fake_checkout
+  env={'STRIPE_PRICE_ID':'price_abc','STRIPE_OVERAGE_PRICE_ID':'price_overage_abc','SIGNUP_SUCCESS_URL':'https://x/ok','SIGNUP_CANCEL_URL':'https://x/cancel','STRIPE_TEST_SECRET_KEY':'sk_test_fake'}
   for k,v in env.items():os.environ[k]=v
   try:
    server=HTTPServer(('127.0.0.1',0),handler(self.s));thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
@@ -494,6 +497,7 @@ class Tests(unittest.TestCase):
    try:
     with urllib.request.urlopen(urllib.request.Request(url+'/v1/signup',data=b'{}')) as res:
      self.assertEqual(json.load(res),{'url':'https://checkout.stripe.com/pay/cs_test_fake'})
+    self.assertEqual(calls[0][1]['overage_price_id'],'price_overage_abc')
     bad=urllib.request.Request(url+'/v1/signup',data=json.dumps({'email':'not-an-email'}).encode())
     with self.assertRaises(urllib.error.HTTPError) as err:urllib.request.urlopen(bad)
     self.assertEqual(err.exception.code,400)
@@ -622,7 +626,7 @@ class Tests(unittest.TestCase):
  def test_hub_self_upgrade_checkout_endpoint(self):
   import service as service_module
   service_module.create_checkout_session=lambda *a,**k:{'id':'cs_up_fake','url':'https://checkout.stripe.com/pay/cs_up_fake'}
-  os.environ['STRIPE_TEST_SECRET_KEY']='sk_test_fake';os.environ['STRIPE_PRICE_ID']='price_abc'
+  os.environ['STRIPE_TEST_SECRET_KEY']='sk_test_fake';os.environ['STRIPE_PRICE_ID']='price_abc';os.environ['STRIPE_OVERAGE_PRICE_ID']='price_overage_abc'
   try:
    server=HTTPServer(('127.0.0.1',0),handler(self.s));thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
    try:
@@ -637,7 +641,7 @@ class Tests(unittest.TestCase):
     self.assertEqual(err.exception.code,409)
    finally:server.shutdown();server.server_close();thread.join()
   finally:
-   del os.environ['STRIPE_TEST_SECRET_KEY'];del os.environ['STRIPE_PRICE_ID']
+   del os.environ['STRIPE_TEST_SECRET_KEY'];del os.environ['STRIPE_PRICE_ID'];del os.environ['STRIPE_OVERAGE_PRICE_ID']
  def test_hub_self_upgrade_status_endpoint(self):
   import service as service_module
   server=HTTPServer(('127.0.0.1',0),handler(self.s));thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
