@@ -690,4 +690,54 @@ class Tests(unittest.TestCase):
     with urllib.request.urlopen(req2) as res:self.assertEqual(json.load(res),{'mode':'test','portal_url':'https://billing.stripe.com/session/bps_up_fake'})
    finally:del os.environ['STRIPE_TEST_SECRET_KEY']
   finally:server.shutdown();server.server_close();thread.join()
+ def test_support_kb_text_loads_real_file(self):
+  import service as service_module
+  self.assertIn('エスカレーション基準',service_module.support_kb_text())
+ def test_support_ask_endpoint_not_found_when_unconfigured(self):
+  os.environ.pop('ANTHROPIC_API_KEY',None)
+  server=HTTPServer(('127.0.0.1',0),handler(self.s));thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+  try:
+   url='http://127.0.0.1:'+str(server.server_port)
+   req=urllib.request.Request(url+'/v1/support/ask',data=json.dumps({'question':'test'}).encode(),headers={'Authorization':'Bearer '+self.a})
+   with self.assertRaises(urllib.error.HTTPError) as err:urllib.request.urlopen(req)
+   self.assertEqual(err.exception.code,404)
+  finally:server.shutdown();server.server_close();thread.join()
+ def test_support_ask_endpoint(self):
+  import service as service_module
+  service_module.ask_support_bot=lambda *a,**k:('バックアップは試作です',False)
+  os.environ['ANTHROPIC_API_KEY']='sk-ant-fake'
+  try:
+   server=HTTPServer(('127.0.0.1',0),handler(self.s));thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+   try:
+    url='http://127.0.0.1:'+str(server.server_port)
+    req=urllib.request.Request(url+'/v1/support/ask',data=json.dumps({'question':'バックアップは本番検証済みですか'}).encode(),headers={'Authorization':'Bearer '+self.a})
+    with urllib.request.urlopen(req) as res:self.assertEqual(json.load(res),{'answer':'バックアップは試作です','escalate':False})
+    noauth=urllib.request.Request(url+'/v1/support/ask',data=json.dumps({'question':'x'}).encode())
+    with self.assertRaises(urllib.error.HTTPError) as err:urllib.request.urlopen(noauth)
+    self.assertEqual(err.exception.code,401)
+    empty=urllib.request.Request(url+'/v1/support/ask',data=json.dumps({'question':''}).encode(),headers={'Authorization':'Bearer '+self.a})
+    with self.assertRaises(urllib.error.HTTPError) as err:urllib.request.urlopen(empty)
+    self.assertEqual(err.exception.code,400)
+   finally:server.shutdown();server.server_close();thread.join()
+  finally:del os.environ['ANTHROPIC_API_KEY']
+ def test_support_ask_endpoint_rate_limited(self):
+  # A dedicated hub, not self.a: the per-hub quota is keyed by hub id and the limiter's
+  # in-memory state is process-global, so sharing self.a with other tests would make this
+  # test's result depend on test execution order.
+  import service as service_module
+  service_module.ask_support_bot=lambda *a,**k:('ok',False)
+  os.environ['ANTHROPIC_API_KEY']='sk-ant-fake'
+  try:
+   t=self.s.provision('ratetest','hub-rate1',anchor_day=1,now=self.now)
+   server=HTTPServer(('127.0.0.1',0),handler(self.s));thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+   try:
+    url='http://127.0.0.1:'+str(server.server_port)
+    for _ in range(20):
+     req=urllib.request.Request(url+'/v1/support/ask',data=json.dumps({'question':'x'}).encode(),headers={'Authorization':'Bearer '+t})
+     urllib.request.urlopen(req)
+    last=urllib.request.Request(url+'/v1/support/ask',data=json.dumps({'question':'x'}).encode(),headers={'Authorization':'Bearer '+t})
+    with self.assertRaises(urllib.error.HTTPError) as err:urllib.request.urlopen(last)
+    self.assertEqual(err.exception.code,429)
+   finally:server.shutdown();server.server_close();thread.join()
+  finally:del os.environ['ANTHROPIC_API_KEY']
 if __name__=='__main__':unittest.main(verbosity=2)

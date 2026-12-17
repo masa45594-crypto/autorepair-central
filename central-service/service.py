@@ -1017,6 +1017,71 @@ def client_key(headers,addr):
     return addr
 
 
+# --- Support chatbot (Claude API, answers only from support-kb.md) -----------------
+
+_SUPPORT_KB_CACHE={'path':None,'mtime':None,'text':''}
+
+def support_kb_text():
+    """Load support-kb.md, re-reading only when the file on disk changes.
+
+    Checked next to this script first (the copy actually deployed with central-service),
+    then one level up under docs/ (the repo-root copy, for local runs from a full checkout).
+    Returns '' if neither exists, so the caller can treat the feature as unconfigured.
+    """
+    here=os.path.dirname(os.path.abspath(__file__))
+    for candidate in (os.path.join(here,'support-kb.md'),os.path.join(here,'..','docs','support-knowledge-base.md')):
+        try:mtime=os.path.getmtime(candidate)
+        except OSError:continue
+        if _SUPPORT_KB_CACHE['path']!=candidate or _SUPPORT_KB_CACHE['mtime']!=mtime:
+            with open(candidate,encoding='utf-8') as f:_SUPPORT_KB_CACHE['text']=f.read()
+            _SUPPORT_KB_CACHE['path']=candidate;_SUPPORT_KB_CACHE['mtime']=mtime
+        return _SUPPORT_KB_CACHE['text']
+    return ''
+
+def anthropic_api_key():
+    return os.environ.get('ANTHROPIC_API_KEY','')
+
+_SUPPORT_SYSTEM_PROMPT_HEAD=(
+    'You are the support assistant for the AutoRepair AI Hosting Beta WordPress plugin. '
+    'Answer ONLY using the knowledge base below; never invent behaviour it does not describe. '
+    'If the question is not covered by it, or involves a refund/billing dispute, a live-site '
+    'restore that already failed, a suspected security incident, or an error code not listed, '
+    'do not guess -- set escalate to true instead.\n\n'
+    'Respond with ONLY a JSON object of the form {"answer":"...","escalate":true|false} and '
+    'nothing else -- no markdown fences, no text outside the object.\n\n'
+    '--- KNOWLEDGE BASE ---\n'
+)
+
+def ask_support_bot(question,key,timeout=30):
+    """Call the Claude Messages API directly over HTTPS.
+
+    Plain urllib, not the anthropic SDK: this service adds no third-party dependencies
+    by design (see central-service/README-JA.md), the same reason Stripe is called with
+    raw urllib (_stripe_get) instead of the stripe-python package.
+
+    Returns (answer: str, escalate: bool). Any parsing failure escalates rather than
+    inventing an answer, matching the knowledge base's own "escalate when in doubt" policy.
+    A request/transport failure is left to raise -- the caller's generic exception handler
+    already turns that into a 503, which is the right signal here (temporarily unavailable,
+    not a wrong answer).
+    """
+    system=_SUPPORT_SYSTEM_PROMPT_HEAD+support_kb_text()
+    payload=json.dumps({
+        'model':'claude-sonnet-5','max_tokens':1024,'system':system,
+        'messages':[{'role':'user','content':question}],
+    }).encode()
+    req=urllib.request.Request('https://api.anthropic.com/v1/messages',data=payload,method='POST',
+        headers={'Content-Type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01'})
+    with urllib.request.urlopen(req,timeout=timeout) as resp:data=json.load(resp)
+    text=''.join(b.get('text','') for b in data.get('content',[]) if b.get('type')=='text')
+    try:
+        parsed=json.loads(text)
+        if isinstance(parsed,dict) and isinstance(parsed.get('answer'),str):
+            return parsed['answer'],bool(parsed.get('escalate',False))
+    except (ValueError,TypeError):pass
+    return text or 'Unable to parse a response from the support model.',True
+
+
 def handler(store):
     class Handler(BaseHTTPRequestHandler):
         def setup(self):
@@ -1139,6 +1204,24 @@ def handler(store):
                         raise_on_error=current > included_sites(),
                     )
                     r={'allowed':True,'current':current,'included_sites':included_sites(),'billing_sync':billing}
+                elif self.command=='POST' and self.path=='/v1/support/ask':
+                    # Hub-token gated, same credential as /v1/snapshot: this is the
+                    # connected customer's support channel, not a public endpoint.
+                    # 404s when unconfigured so an unfinished deployment doesn't advertise it.
+                    key=anthropic_api_key()
+                    if not key:return self.reply(404,{'error':'not_found'})
+                    with store.db() as c:h=store.auth(c,token)
+                    # Tighter than the global IP limiter: each answer costs real money,
+                    # so the cap is per-hub rather than per-IP.
+                    if rate_limited('support:'+h['id'],20,3600):
+                        store.audit('http','rate_limited',redact_path(self.path));return self.reply(429,{'error':'rate_limited'})
+                    size=int(self.headers.get('Content-Length','0'))
+                    if not 0<size<=8000:raise Invalid('payload size')
+                    body=json.loads(self.rfile.read(size))
+                    question=body.get('question') if isinstance(body,dict) else None
+                    if not isinstance(question,str) or not (1<=len(question)<=2000):raise Invalid('invalid question')
+                    answer,escalate=ask_support_bot(question,key)
+                    r={'answer':answer,'escalate':escalate}
                 elif self.command=='POST' and self.path=='/v1/stripe/test-checkout':
                     # Compatibility shim for an already-connected hub upgrading itself to a
                     # paid plan from inside its own WordPress admin -- distinct from the

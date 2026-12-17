@@ -341,6 +341,22 @@ Authorization: Bearer <管理用トークン>
 
 SMTP環境変数が未設定の場合は送信自体が失敗として扱われ(`email_delivered: false`)、provisionだけは成功します。`MANAGE_BASE_URL`を設定していれば、同じメールに管理用リンク(上記「Customer Portalへの公開導線」参照)も含まれます。
 
+## サポートチャットボット(Claude API)
+
+拠点(hub)トークンを持つ顧客向けに、`support-kb.md`(このリポジトリの`docs/support-knowledge-base.md`と同内容)だけを根拠に質問へ回答するエンドポイントです。「標準ライブラリのみ」という方針は崩さず、`anthropic`パッケージは追加せず、Stripe(`_stripe_get`)と同じく`urllib.request`で直接HTTPS呼び出しします。
+
+```
+POST /v1/support/ask
+Authorization: Bearer <拠点トークン>
+{"question": "11サイト目から料金はいくらですか"}
+```
+
+応答: `{"answer": "...", "escalate": true|false}`。`escalate`が`true`の場合、ナレッジベースに根拠がない質問・返金や本番復元事故・セキュリティ疑いなど、運用者が人間として対応すべき内容だったことを示します(判定基準は`support-kb.md`の「9. 問い合わせ対応時のエスカレーション基準」)。
+
+環境変数`ANTHROPIC_API_KEY`が未設定の間は404(機能自体が無いように見せる、他のオプション機能と同じ方針)。質問は1〜2000文字、1拠点あたり1時間に20回まで(応答1件ごとに実際の課金が発生するため、全体のIPレート制限とは別にhub単位でも絞っています)。
+
+デプロイ時は`support-kb.md`をこの`central-service/`ディレクトリに置いてください(Renderのルートディレクトリがここに設定されている場合、`docs/`配下は配布物に含まれません)。内容を更新したら、リポジトリ直下の`docs/support-knowledge-base.md`とこのコピーの両方を書き換える必要があります(現状は手動同期。自動化は未実装)。
+
 ## 商用化の次工程
 済み: 価格・課金対象・締日(契約日基準)・遅延受付期限(72時間)・訂正(下書き段階のみ)・返金(全額・部分返金、記録のみ)・拠点トークンの失効化・確定/送信(テストモード、send_invoiceのみ)・Webhook署名検証と受信エンドポイント・Webhookからの自動provision/自動suspend配線・支払い結果の自動記録と滞納自動suspend/unsuspend(理由追跡付き)・**支出上限(警告表示のみ)**・Checkout Session作成関数・テスト購入画面`GET /signup`と公開申込エンドポイント`POST /v1/signup`(レート制限込み)・hub_tokenのメール自動配達・Customer Portalへの公開導線(管理用リンク方式)・複数拠点の自己追加(`POST /v1/manage/hubs`)・**既存拠点の自己アップグレード(WordPress管理画面互換、`/v1/stripe/test-checkout`・`test-status`・`test-portal`)**・**基本料金+Stripe Billing Meterによる従量課金(`STRIPE_OVERAGE_PRICE_ID`・`STRIPE_METER_EVENT_NAME`)**・データの信頼性向上(WAL・バックアップ・整合性チェック、SQLiteのまま)・負荷検証(ThreadingHTTPServerへの切り替えで接続拒否を解消)。
 決定済みで今回は実装しない: 本格的なPostgreSQL移行(複数インスタンス化が必要になるまで)、本格的なログイン機構(会員登録・パスワード。代わりにベアラー式の管理用トークンで自己サービスを実現)。
