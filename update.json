@@ -1,7 +1,7 @@
 {
     "version": "0.20.57",
     "download_url": "https://raw.githubusercontent.com/masa45594-crypto/autorepair-central/main/autorepair-ai-hosting-beta-0.20.57-install.zip",
-    "sha256": "8f9454d1ced5dfe1278f6df08def071e21e7121de7bd2f8a786524aaebf577b9",
+    "sha256": "6f0a8e51fc0263835b38ab4bf4f8cf7874993ca43c23ac96fa57ea05fce3b79f",
     "requires": "6.2",
     "tested": "6.8",
     "requires_php": "7.4",
