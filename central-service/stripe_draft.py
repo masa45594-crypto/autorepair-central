@@ -68,8 +68,10 @@ def plan_checkout(account,hub,price_id,success_url,cancel_url,customer_email=Non
     """Build a subscription Checkout Session.
 
     ``price_id`` is the fixed base subscription.  When ``overage_price_id`` is supplied,
-    it is a Billing Meter price and is added as a second subscription item.  Its quantity is
-    intentionally omitted: Stripe calculates it from meter events sent by service.py.
+    it is added as a second subscription item with a fixed quantity of 1 for the signup
+    itself (Stripe's Checkout Sessions API rejects a line item with no quantity). The
+    actual overage *usage* beyond the included sites is still driven by meter events /
+    ``update_subscription_item_quantity`` after signup, not by this quantity.
     """
     if not all(re.fullmatch(r'[a-z0-9_-]{1,64}',x) for x in (account,hub)):raise ValueError('invalid account or hub id')
     if not re.fullmatch(r'price_[A-Za-z0-9]+',price_id):raise ValueError('a Stripe Price ID (price_...) is required')
@@ -89,7 +91,7 @@ def plan_checkout(account,hub,price_id,success_url,cancel_url,customer_email=Non
     # Japanese keeps Stripe's automatic locale selection for existing customers.
     if locale=='en':data['locale']='en'
     if customer_email is not None:data['customer_email']=customer_email
-    if overage_price_id is not None:data['line_items[1][price]']=overage_price_id
+    if overage_price_id is not None:data['line_items[1][price]']=overage_price_id;data['line_items[1][quantity]']='1'
     return data
 
 def create_checkout_session(account,hub,price_id,success_url,cancel_url,key,customer_email=None,base=10000,unit=100,overage_price_id=None,locale='ja',transport=post,allow_live=False):
