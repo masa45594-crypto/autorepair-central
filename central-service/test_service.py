@@ -437,7 +437,9 @@ class Tests(unittest.TestCase):
   data=plan_checkout('newco','hub1','price_abc','https://x/ok','https://x/cancel',base=5000,unit=50)
   self.assertEqual(data['mode'],'subscription')
   self.assertEqual(data['line_items[0][price]'],'price_abc')
-  self.assertEqual(plan_checkout('newco','hub1','price_abc','https://x/ok','https://x/cancel',overage_price_id='price_overage')['line_items[1][price]'],'price_overage')
+  overage_plan=plan_checkout('newco','hub1','price_abc','https://x/ok','https://x/cancel',overage_price_id='price_overage')
+  self.assertEqual(overage_plan['line_items[1][price]'],'price_overage')
+  self.assertEqual(overage_plan['line_items[1][quantity]'],'1')
   self.assertEqual(data['subscription_data[metadata][account]'],'newco')
   self.assertEqual(data['subscription_data[metadata][hub]'],'hub1')
   self.assertEqual(data['metadata[account]'],'newco')
@@ -459,6 +461,17 @@ class Tests(unittest.TestCase):
   self.assertEqual(create_checkout_session('newco','hub1','price_abc','https://x/ok','https://x/cancel','sk_live_fake',transport=live_transport,allow_live=True),{'id':'cs_live_123','url':'https://checkout.stripe.com/pay/cs_live_123'})
   def bad_transport(path,data,key,identity):return {'livemode':False,'id':'not-a-cs-id','url':'https://x'}
   with self.assertRaises(ValueError):create_checkout_session('newco','hub1','price_abc','https://x/ok','https://x/cancel','sk_test_fake',transport=bad_transport)
+ def test_checkout_session_overage_line_item_has_quantity(self):
+  # Stripe's Checkout Sessions API rejects a line item with no quantity
+  # ("Quantity is required. Add `quantity` to `line_items[1]`"); the overage
+  # item must always carry quantity=1 for the signup itself.
+  captured={}
+  def transport(path,data,key,identity):
+   captured.update(data)
+   return {'livemode':False,'id':'cs_test_overage','url':'https://checkout.stripe.com/pay/cs_test_overage'}
+  create_checkout_session('newco','hub1','price_abc','https://x/ok','https://x/cancel','sk_test_fake',overage_price_id='price_overage',transport=transport)
+  self.assertEqual(captured['line_items[1][price]'],'price_overage')
+  self.assertEqual(captured['line_items[1][quantity]'],'1')
  def test_meter_event_create(self):
   with self.assertRaises(ValueError):record_meter_event('managed_sites_overage','cus_test',1,'sk_live_fake','id_1')
   with self.assertRaises(ValueError):record_meter_event('bad-event','cus_test',1,'sk_test_fake','id_1')
