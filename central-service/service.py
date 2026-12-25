@@ -61,6 +61,14 @@ document.getElementById('free').addEventListener('click',async function(){
 </body></html>
 """
 
+SIGNUP_COMPLETE_HTML="""<!doctype html><html lang="__LANG__"><head><meta charset="utf-8"><title>__TITLE__</title></head>
+<body style="font-family:sans-serif;max-width:480px;margin:80px auto;text-align:center">
+<h1>AutoRepair AI Hosting</h1>
+<p style="font-size:15px;font-weight:700;color:#0a7d32;margin:14px 0 4px">__HEADLINE__</p>
+<p style="font-size:14px;color:#444">__BODY__</p>
+</body></html>
+"""
+
 def utc(): return datetime.now(timezone.utc).isoformat()
 def digest(x): return hashlib.sha256(x.encode()).hexdigest()
 def period_start(now,anchor_day):
@@ -463,6 +471,13 @@ class Store:
             if tuple(price)!=(base,unit,anchor_day):raise Conflict('existing account pricing differs')
             c.execute('INSERT INTO hubs(id,account,token_hash) VALUES(?,?,?)',(hub,account,digest(token)))
         return token
+    def hub_provisioned(self,account,hub):
+        """True once provision() has recorded this exact account/hub pair -- the same
+        accounts/hubs tables checkout.session.completed writes to. Used by
+        /signup/complete as a best-effort check that a Checkout Session's metadata
+        actually turned into a real registration, not as a hard gate (see the handler)."""
+        with self.db() as c:
+            return bool(c.execute('SELECT 1 FROM hubs WHERE id=? AND account=?',(hub,account)).fetchone())
     def auth(self,c,token):
         if not isinstance(token,str) or not re.fullmatch('[a-f0-9]{64}',token):raise Unauthorized()
         h=c.execute('SELECT * FROM hubs WHERE token_hash=?',(digest(token),)).fetchone()
@@ -786,6 +801,33 @@ def signup_page_html(locale='ja'):
             .replace('__FREE_ERROR__','We could not create your free account. Please try again in a moment.' if english else '発行できませんでした。しばらくしてから再度お試しください。')
             .replace('__LOCALE__',locale))
 
+def signup_complete_html(locale='ja',confirmed=True):
+    """Render the page Stripe Checkout redirects the customer back to after signup.
+
+    Stripe has already collected payment by the time anyone sees this page -- that is
+    what causes the redirect. The actual registration (hub token, email) is produced by
+    the checkout.session.completed webhook, not by this page, so this is a confirmation
+    screen, not a second provisioning step. ``confirmed`` reflects a best-effort check
+    (Stripe's own Checkout Session plus the same accounts/hubs tables the webhook writes
+    to via Store.provision()); it only changes the wording below, never whether a success
+    message is shown at all, since the redirect itself is the real guarantee.
+    """
+    english=locale=='en'
+    title='Signup complete' if english else 'お申し込み完了'
+    headline='Thank you for signing up!' if english else 'お申し込みありがとうございます！'
+    if confirmed:
+        body=('A confirmation email with your hub token and setup instructions is on its way. If it does not arrive within a few minutes, please check your spam folder.' if english
+              else '拠点トークンと設定手順を記載した確認メールをお送りしています。数分経っても届かない場合は、迷惑メールフォルダもご確認ください。')
+    else:
+        body=('We could not confirm this session just now, but if you completed payment, a confirmation email is on its way. If it does not arrive within a few minutes, please check your spam folder or contact support.' if english
+              else 'このお申し込みの確認が取れませんでしたが、決済が完了している場合は確認メールをお送りしています。数分経っても届かない場合は、迷惑メールフォルダのご確認、またはサポートまでご連絡ください。')
+    return (SIGNUP_COMPLETE_HTML.replace('__LANG__',locale).replace('__TITLE__',title)
+            .replace('__HEADLINE__',headline).replace('__BODY__',body))
+
+def signup_success_url(base_url):
+    """Stripe fills {CHECKOUT_SESSION_ID} in on redirect; /signup/complete reads session_id
+    back off the query string to look up what this specific purchase provisioned."""
+    return base_url+('&' if '?' in base_url else '?')+'session_id={CHECKOUT_SESSION_ID}'
 
 def stripe_mode(key):
     if key.startswith('sk_live_') and stripe_live_enabled():return 'live'
@@ -1113,6 +1155,32 @@ def handler(store):
                     if locale not in ('ja','en'):locale='ja'
                     body=signup_page_html(locale).encode('utf-8')
                     self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8');self.send_header('Cache-Control','no-store');self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body);return
+                elif self.command=='GET' and urlparse(self.path).path=='/signup/complete':
+                    # Where SIGNUP_SUCCESS_URL (via signup_success_url()) sends the customer
+                    # back after Checkout. This used to have no handler at all, so every
+                    # customer landed on a bare {"error":"not_found"} right after paying,
+                    # even though the webhook had already provisioned them and sent email.
+                    # There is deliberately no configuration gate like /signup's: a customer
+                    # who just paid must never see an error page here, even if the server is
+                    # otherwise misconfigured -- the confirmation below is best-effort only
+                    # and never blocks the success message itself.
+                    q=parse_qs(urlparse(self.path).query)
+                    session_id=(q.get('session_id') or [''])[0]
+                    locale=(q.get('lang') or ['ja'])[0]
+                    if locale not in ('ja','en'):locale='ja'
+                    confirmed=False
+                    if re.fullmatch(r'cs_[A-Za-z0-9_]+',session_id):
+                        key=stripe_secret_key()
+                        if key:
+                            try:
+                                session=stripe_get('checkout/sessions/'+session_id,key)
+                                meta=session.get('metadata') or {}
+                                account=meta.get('account');hub=meta.get('hub')
+                                if account and hub and session.get('payment_status') in ('paid','no_payment_required') and store.hub_provisioned(account,hub):
+                                    confirmed=True
+                            except Exception:pass
+                    body=signup_complete_html(locale,confirmed).encode('utf-8')
+                    self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8');self.send_header('Cache-Control','no-store');self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body);return
                 elif self.command=='GET' and self.path.startswith('/v1/manage/portal'):
                     # A GET (not POST) so this works as a plain link clicked from email.
                     # Bearer-style auth via query param, since there is no login/session
@@ -1359,7 +1427,7 @@ def handler(store):
                     # guessing or colliding with an existing customer.
                     account='acct-'+secrets.token_hex(8);hub='hub-'+secrets.token_hex(8)
                     base=int(os.environ.get('SIGNUP_BASE',str(price_base_usd_cents())));unit=int(os.environ.get('SIGNUP_UNIT',str(price_unit_usd_cents())))
-                    session=create_checkout_session(account,hub,price_id,success_url,cancel_url,key,customer_email=email,base=base,unit=unit,overage_price_id=overage_price_id,locale=locale,allow_live=stripe_live_enabled())
+                    session=create_checkout_session(account,hub,price_id,signup_success_url(success_url),cancel_url,key,customer_email=email,base=base,unit=unit,overage_price_id=overage_price_id,locale=locale,allow_live=stripe_live_enabled())
                     r={'url':session['url']}
                 elif self.command=='POST' and self.path=='/v1/signup/free':
                     # Free-tier signup: provisions a hub without going through Stripe
