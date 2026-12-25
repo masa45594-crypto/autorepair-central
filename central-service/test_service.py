@@ -526,6 +526,9 @@ class Tests(unittest.TestCase):
     with urllib.request.urlopen(urllib.request.Request(url+'/v1/signup',data=b'{}')) as res:
      self.assertEqual(json.load(res),{'url':'https://checkout.stripe.com/pay/cs_test_fake'})
     self.assertEqual(calls[0][1]['overage_price_id'],'price_overage_abc')
+    # success_url (the 4th positional arg) must carry the session_id placeholder so
+    # /signup/complete can look the purchase back up after Stripe's redirect.
+    self.assertEqual(calls[0][0][3],'https://x/ok?session_id={CHECKOUT_SESSION_ID}')
     bad=urllib.request.Request(url+'/v1/signup',data=json.dumps({'email':'not-an-email'}).encode())
     with self.assertRaises(urllib.error.HTTPError) as err:urllib.request.urlopen(bad)
     self.assertEqual(err.exception.code,400)
@@ -544,6 +547,46 @@ class Tests(unittest.TestCase):
    for k in env:
     if k in os.environ:del os.environ[k]
    service_module.create_checkout_session=original
+ def test_signup_complete_page(self):
+  # Before this fix, /signup/complete had no handler at all, so Stripe's own redirect
+  # after a successful payment landed on a bare {"error":"not_found"} even though the
+  # webhook had already provisioned the account and sent the confirmation email.
+  import service as service_module
+  server=HTTPServer(('127.0.0.1',0),handler(self.s));thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+  url='http://127.0.0.1:'+str(server.server_port)
+  try:
+   # No session_id at all: still a 200 HTML page, never the raw JSON error.
+   with urllib.request.urlopen(url+'/signup/complete') as res:
+    self.assertEqual(res.status,200);self.assertIn('text/html',res.headers['Content-Type'])
+    body=res.read().decode();self.assertIn('お申し込みありがとうございます', body)
+   # A real, provisioned purchase: Stripe confirms payment_status+metadata, and the
+   # same accounts/hubs tables the checkout.session.completed webhook writes to (via
+   # Store.provision()) have the matching account/hub -- this is the same store the
+   # webhook uses, not a separate one.
+   self.s.provision('acct-complete1','hub-complete1')
+   original_get=service_module.stripe_get
+   service_module.stripe_get=lambda path,key:{'payment_status':'paid','metadata':{'account':'acct-complete1','hub':'hub-complete1'}}
+   os.environ['STRIPE_TEST_SECRET_KEY']='sk_test_fake'
+   try:
+    with urllib.request.urlopen(url+'/signup/complete?session_id=cs_test_complete1') as res:
+     self.assertEqual(res.status,200)
+     body=res.read().decode();self.assertIn('確認メールをお送りしています', body)
+    with urllib.request.urlopen(url+'/signup/complete?session_id=cs_test_complete1&lang=en') as res:
+     body=res.read().decode();self.assertIn('lang="en"',body);self.assertIn('A confirmation email', body)
+   finally:
+    service_module.stripe_get=original_get;del os.environ['STRIPE_TEST_SECRET_KEY']
+   # A session_id that cannot be confirmed (Stripe lookup unavailable/unknown, or no
+   # matching account/hub ever provisioned) still shows a success page, not an error --
+   # Stripe's redirect is the real guarantee, this lookup is only best-effort wording.
+   os.environ['STRIPE_TEST_SECRET_KEY']='sk_test_fake'
+   service_module.stripe_get=lambda path,key:(_ for _ in ()).throw(RuntimeError('stripe unavailable'))
+   try:
+    with urllib.request.urlopen(url+'/signup/complete?session_id=cs_test_unknown') as res:
+     self.assertEqual(res.status,200)
+     body=res.read().decode();self.assertIn('お申し込みありがとうございます', body)
+   finally:
+    service_module.stripe_get=original_get;del os.environ['STRIPE_TEST_SECRET_KEY']
+  finally:server.shutdown();server.server_close();thread.join()
  def test_manage_portal_endpoint(self):
   import service as service_module, http.client
   original=service_module.create_portal_session
